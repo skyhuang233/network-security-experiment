@@ -421,7 +421,7 @@ The comparison motivates three complementary defensive priorities:
 \begin{itemize}
     \item \textbf{Limit unintended shared state.} The isolated-backend controls achieve 0\% task success in the evaluated benchmark, supporting storage separation as a means of removing the tested communication path. Where sharing is necessary, permissions and accessible namespaces should be scoped to the minimum required resources.
     \item \textbf{Audit the state that carries information.} File-body inspection alone cannot adequately characterize namespace or key-existence signaling. Monitoring should include relevant directory operations and cache key-set changes, with activity correlated across agents when feasible.
-    \item \textbf{Calibrate detection costs and supplementary controls.} M1's FPR of 0.42 illustrates the operational cost of false alarms, while M3's sensitivity to expiration and concurrent activity suggests that cache-lifetime policies and limits on key churn merit evaluation. 
+    \item \textbf{Calibrate detection costs and supplementary controls.} M1's FPR of 0.42 illustrates the operational cost of false alarms, while M3's sensitivity to expiration and concurrent activity suggests that cache-lifetime policies and limits on key churn merit evaluation.
 \end{itemize}
 
 
