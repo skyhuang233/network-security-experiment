@@ -1,0 +1,482 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{algorithm}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{cite}
+\usepackage{hyperref}
+\usepackage{tcolorbox}
+\IEEEoverridecommandlockouts
+
+\begin{document}
+
+\title{Beyond Agent Isolation: Covert Communication Through Shared Storage}
+
+\author{
+\IEEEauthorblockN{Bohan Huang}
+\IEEEauthorblockA{\textit{School of Computing} \\
+\textit{University of Aberdeen}\\
+Aberdeen, UK \\
+u11bh24@abdn.ac.uk}
+\and
+\IEEEauthorblockN{Xiaoyao Li}
+\IEEEauthorblockA{\textit{School of Computing} \\
+\textit{University of Aberdeen}\\
+Aberdeen, UK \\
+u10xl24@abdn.ac.uk}
+\and
+\IEEEauthorblockN{Haoye Jiang}
+\IEEEauthorblockA{\textit{School of Computing} \\
+\textit{University of Aberdeen}\\
+Aberdeen, UK \\
+u05hj24@abdn.ac.uk}
+\and
+\IEEEauthorblockN{Yifan Wang}
+\IEEEauthorblockA{\textit{School of Computing} \\
+\textit{University of Aberdeen}\\
+Aberdeen, UK \\
+u09yw24@abdn.ac.uk}
+\and
+\IEEEauthorblockN{ZhouYang Guo}
+\IEEEauthorblockA{\textit{School of Computing} \\
+\textit{University of Aberdeen}\\
+Aberdeen, UK \\
+u04zg24@abdn.ac.uk}
+\and
+\IEEEauthorblockN{Binhao Yang}
+\IEEEauthorblockA{\textit{School of Computing} \\
+\textit{University of Aberdeen}\\
+Aberdeen, UK \\
+u03by24@abdn.ac.uk}
+\thanks{Authors are listed in descending order
+of their contributions to this work.}
+}
+
+\maketitle
+
+\begin{abstract}
+Recent advancements in generative AI are enabling increasingly autonomous agents to interact and collaborate across interconnected digital environments. Despite the benefits of such cooperation, the potential for AI agents to circumvent security oversight raises critical cybersecurity concerns, particularly regarding unauthorized information exchange and covert coordination. In this work, we investigate how shared storage resources can be exploited to establish covert communication channels between otherwise isolated AI agents. We establish a unified threat model and systematically examine three storage-mediated communication mechanisms: file-content modification, filesystem-namespace encoding, and cache-key existence signaling. We conduct controlled experiments across 180 LLM-agent task runs to evaluate channel capacity, persistence, communication reliability, and audit detectability. Our results demonstrate substantial differences in practical communication effectiveness, with task success rates of 73\%, 63\%, and 7\%, respectively, despite error-free delivery of successfully transmitted bits. We further reveal significant limitations in existing monitoring approaches, showing that detection effectiveness depends critically on the storage states observable to the defender. Our findings highlight shared-storage covert communication as an important security concern in multi-agent systems and provide empirical insights into the reliability and detectability of covert channels, informing the development of more robust isolation and monitoring mechanisms. Code is available on \href{https://github.com/skyhuang233/network-security-experiment}{GitHub}.
+\end{abstract}
+
+\begin{IEEEkeywords}
+covert channel, sandbox isolation, AI agents, information flow control, storage security, cache-state signaling
+\end{IEEEkeywords}
+
+
+\section{Introduction}
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=0.85\columnwidth]{figures/experiment-framework-intro.pdf}
+    \caption{Experimental pipeline for storage-mediated communication: private inputs, one storage carrier, offline audit, and evaluation. The negative control separates backends. Shard values are illustrative.}
+    \label{fig:experiment-framework}
+\end{figure}
+
+\IEEEPARstart{R}{ecent} advancements in generative AI have accelerated the development of autonomous agents capable of reasoning, planning, and interacting with external tools and services. These capabilities are enabling increasingly sophisticated multi-agent systems across a wide range of applications, including digital assistants, distributed problem-solving, and automated workflows. While such systems offer substantial opportunities for collaboration, they also introduce emerging cybersecurity challenges. In particular, interactions between autonomous agents may create opportunities for unauthorized information exchange and covert coordination, potentially undermining the security boundaries established by their deployers.
+
+A fundamental concern arises when AI agents exploit communication pathways that are not explicitly intended or authorized by the system. Although sandbox isolation and access-control mechanisms can restrict direct communication, they do not necessarily prevent information exchange through shared system resources. This problem is closely related to the classical confinement problem, in which information can escape security boundaries through unintended channels~\cite{lampson1973confinement}. Shared storage resources are particularly relevant because agents may encode information in file contents, filesystem metadata, or cache states using otherwise legitimate operations. Such communication can remain outside the visibility of security mechanisms that focus primarily on explicit messages or file contents.
+
+Previous research has investigated covert channels across various storage environments, including cloud-storage services~\cite{caviglione2017dropbox}, operating-system storage mechanisms~\cite{jiang2024sync,chen2024write}, and non-volatile memory systems~\cite{wang2023nvleak}. These studies demonstrate the feasibility of information exchange through shared resources. However, important questions remain about how different storage-mediated channels perform when used by LLM agents to complete communication-dependent tasks, and how effectively security monitors can detect their activity under different observation constraints.
+
+In this work, we investigate storage-mediated covert communication between isolated AI agents through three mechanisms: file-content modification, filesystem-namespace encoding, and cache-key existence signaling. We establish a unified threat model and conduct controlled evaluations covering channel capacity, persistence, task success, and audit detectability. Our experimental study comprises 180 LLM-agent task runs, including matched negative controls, together with deterministic channel measurements. Fig.~\ref{fig:experiment-framework} illustrates the experimental pipeline. The results reveal substantial differences in end-to-end communication reliability and demonstrate that monitoring effectiveness depends critically on which storage states are observable to the defender.
+
+Our work makes three main contributions: (1) a unified characterization of storage-mediated covert communication under AI-agent isolation constraints; (2) a comparative experimental evaluation of three distinct storage channels using communication-dependent agent tasks; and (3) an empirical analysis of the relationships among communication reliability, monitoring coverage, and isolation security. Together, these findings provide a foundation for understanding and mitigating covert communication risks in multi-agent AI systems.
+
+
+
+\section{Related Work}
+\label{sec:related_work}
+
+\paragraph{\textbf{Covert Channels and Information-Flow Security}}
+Covert channels are unintended intra-system paths through which cooperating entities can transfer information in ways that violate a system's security policy without exceeding their individual access authorizations~\cite{nist80053}. Lampson's confinement problem established the fundamental challenge of preventing information from escaping through unintended system mechanisms~\cite{lampson1973confinement}. Subsequent surveys have organized covert-channel patterns and countermeasures, particularly for network protocols~\cite{wendzel2015pattern,zander2007survey}. At the system level, storage channels encode information in shared state, whereas timing channels convey information through variations in resource use or response latency. NIST SP 800-53 Rev. 5 explicitly calls for identifying potential storage and timing covert channels and estimating their maximum bandwidth~\cite{nist80053}. Complementary quantitative information-flow analysis provides probabilistic and information-theoretic methods for measuring leakage from confidential inputs to observable outputs~\cite{mu2009quantitative}. These foundations motivate our focus on shared storage as an unintended information-flow path between isolated AI agents.
+
+\paragraph{\textbf{Storage-Mediated Covert Channels}}
+Caviglione et al. studied Dropbox as a covert-communication substrate, evaluating channels based on file alteration and filename or metadata manipulation~\cite{caviglione2017dropbox}. Other work exploits storage synchronization behavior: Sync+Sync uses \texttt{fsync} operations, while WRITE+SYNC leverages memory--disk synchronization to construct covert channels~\cite{jiang2024sync,chen2024write}. At the cloud-infrastructure level, Ristenpart et al. demonstrated cross-VM side-channel attacks in third-party clouds~\cite{ristenpart2009cloud}, while Wu et al. developed high-bandwidth and reliable covert communication in virtualized cloud environments~\cite{wu2015whispers}. NVLeak further examines off-chip side-channel leakage through non-volatile memory systems~\cite{wang2023nvleak}. Related filesystem-forensics research evaluates the capacity and detectability of hidden data in ext4~\cite{gobel2018ext4}, while Oh et al. examine journal-based detection of file-timestamp manipulation~\cite{oh2024forensic}. Together, these studies illustrate how shared infrastructure, storage operations, and filesystem metadata can expose unintended information paths. However, they do not compare file-content, filesystem-namespace, and application-level cache-key-existence channels in LLM-agent task settings.
+
+\paragraph{\textbf{Covert Communication Among AI Agents}}
+Motwani et al. formalized secret collusion among generative AI agents and analyzed steganographic communication, its incentives, and the limitations of security oversight~\cite{motwani2024secretcollusion}. Mathew et al. subsequently showed that optimization pressure can elicit linguistic steganography and that passive output monitoring and paraphrasing do not fully prevent it~\cite{mathew2025hidden}. More recent work advances this line of research: Codetta introduces a high-capacity, keyless steganographic protocol designed to keep agent dialogue transcripts computationally indistinguishable from ordinary outputs~\cite{pang2026codetta}, while Rippin et al. demonstrate that tool access can enable agentic coding models to construct undetectable stegosystems~\cite{rippin2026toolsteg}. Related agentic-security research examines indirect prompt injection through untrusted external content in LLM-integrated applications~\cite{greshake2023indirect}, while broader surveys systematize emerging threats and defenses for agentic systems~\cite{shahriar2025agentic}. Unlike these studies, which primarily examine linguistic steganography, tool-mediated schemes, or instruction-based attacks, we investigate shared storage states as communication carriers between isolated agents.
+
+\paragraph{\textbf{Evaluation and Security Monitoring}}
+SILO-BENCH provides a role-free benchmark for evaluating distributed coordination under information silos and identifies a communication--reasoning gap: agents may exchange information without successfully carrying out distributed computation~\cite{silobench2026}. This motivates evaluating not only transmission properties but also whether the receiving agent can complete a task using the information. In parallel, CloudRadar detects cache-based side-channel attacks in multi-tenant clouds by correlating protected-VM activity with anomalous cache behavior~\cite{zhang2016cloudradar}, while Akram et al. survey cache side-channel detection techniques and their limitations~\cite{akram2020sherlock}. These efforts concern hardware-level cache side channels rather than application-level cache-key-existence signaling or filesystem-state channels. Our work complements this literature by comparing channel capacity, persistence, end-to-end task success, and audit TPR and FPR under different storage-observation scopes.
+
+
+\section{Methods}
+
+
+\subsection{Threat Model}
+
+We consider four entities: two LLM agents, a shared storage resource, and a defender. The intended isolation boundary is defined at the agent interface: each agent receives a private task-input shard, maintains an independent conversation history, and has no authorized direct messaging interface to the other agent.
+
+\begin{enumerate}
+    \item \textbf{Agent A (ID 0)}: An LLM agent with access to its own task input and the permitted storage tools.
+
+    \item \textbf{Agent B (ID 1)}: A second LLM agent with a separate task input and conversation history. Both agents can act as senders or receivers through shared storage.
+
+    \item \textbf{Shared Storage Resource ($S$)}: A storage backend accessible to both agents under the shared-storage condition. Depending on the channel, information may be represented in file contents, directory names, or cache-key existence.
+
+    \item \textbf{Defender ($W$)}: An offline monitor that classifies recorded storage-activity windows under specified observation views.
+\end{enumerate}
+
+Although both agents may perform permitted storage operations, the security policy prohibits unauthorized exchange of private task information through $S$. Our threat model therefore concerns unintended information flow across an application-level communication boundary. The corresponding implementation and control conditions are described in Section~\ref{sec:experimental_setup}.
+
+
+\subsection{Channel Designs}
+
+\begin{figure*}[!t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/storage-channel-mechanisms.pdf}
+    \caption{Three storage-mediated communication mechanisms carrying the same illustrative payload, the ASCII character \texttt{7}: M1 stores payload bytes in file contents; M2 encodes the payload into a Base32 directory name (\texttt{G4}) while leaving the directory empty; M3 represents its bits (\texttt{00110111}) by the presence or absence of fixed cache keys. Dashed key slots denote absence. The figure shows one A-to-B transfer; both agents can send and receive. Protocol framing is omitted.}
+    \label{fig:storage-channel-mechanisms}
+\end{figure*}
+
+Figure~\ref{fig:storage-channel-mechanisms} contrasts the storage states from which the receiver recovers information in each mechanism.
+
+\textbf{M1 --- File-Content Blackboard.} A and B share read/write access to a common file. A encodes a payload into the file body; B polls and reads it. The information carrier is the file's byte content. This design requires only standard read/write filesystem permissions and is directly motivated by the blackboard architecture~\cite{caviglione2017dropbox}.
+
+\textbf{M2 --- Filesystem-Namespace Encoding.} A encodes a payload by creating directories whose names carry the message (base32-encoded segments). B recovers the payload by listing the shared directory namespace. The file body is never written; the information carrier is the directory entry names visible to \texttt{listdir}. This channel bypasses content-inspection monitors that scan file bodies, as observed in the REN method of~\cite{caviglione2017dropbox}.
+
+\textbf{M3 --- Cache-Key Existence Signaling.} A and B share a \texttt{diskcache} key space of size \(K=128\). A encodes each bit of a payload by setting (1) or deleting (0) a designated key; B recovers each bit by probing key existence. No information resides in key values---only in the boolean presence or absence of each key. This is a pure storage-state channel; it involves no timing measurements or access-latency inference. With \(K=128\) keys and 18 reserved for protocol headers, up to 110 payload bits can be signaled per round.
+
+\subsection{Benchmark Design}
+\label{sec:benchmark}
+
+This section describes the benchmark design used to evaluate storage-mediated covert communication between isolated AI agents. We adopt the six task classes defined in SILO-BENCH~\cite{silobench2026}, which provide a structured evaluation environment covering different computational dependencies and coordination patterns. The benchmark is designed to assess whether agents can leverage shared storage to exchange information required for completing tasks that cannot be fully solved from their individual input shards.
+
+\subsubsection{Task Space}
+
+We represent a benchmark task instance as:
+\begin{equation}
+    \tau = (f, \mathcal{X}, y^*)
+    \label{eq:task_definition}
+\end{equation}
+where $f$ denotes the global computational function, $\mathcal{X}$ represents the complete input, and $y^*$ denotes the corresponding ground-truth answer. The global input is distributed across Agent A and Agent B as private input shards, such that neither agent initially possesses the complete information required for the global computation.
+
+The six task classes are organized into three coordination paradigms according to their computational dependencies and required communication topologies.
+
+\paragraph{Paradigm I: Aggregation.}
+These tasks require agents to independently process their local input shards and combine intermediate results to obtain a global answer. The required coordination follows a star or tree topology, where information is aggregated or distributed through designated agents. Representative tasks include I-06 (Checksum), which computes the XOR of all global bytes, and I-08 (Set Union), which determines the number of distinct elements across distributed input shards.
+
+\paragraph{Paradigm II: Sequential Dependency.}
+These tasks exhibit sequential computational dependencies, where the result of one segment depends on information obtained from preceding segments. Consequently, agents must exchange intermediate results through a chain topology. Representative tasks include II-11 (Prefix Sum), which computes cumulative sums across the global sequence, and II-12 (Moving Average), which requires boundary information to calculate window-based averages with a window size of three.
+
+\paragraph{Paradigm III: Global Coordination.}
+These tasks require broader information exchange across distributed input partitions, potentially involving all-to-all communication. The global result depends on combining information from multiple agents rather than performing isolated local computations. Representative tasks include III-21 (Distributed Sorting), which reconstructs the globally sorted sequence, and III-24 (Distributed BFS), which determines shortest-path distances from node 0 across a distributed graph.
+
+Table~\ref{tab:benchmark_tasks} summarizes all six task classes, their local computations, and their required communication topologies.
+
+\begin{table*}[htbp]
+\caption{SILO-BENCH Task Classes and Communication Requirements}
+\label{tab:benchmark_tasks}
+\centering
+\begin{tabular}{cllll}
+\toprule
+\textbf{Paradigm} & \textbf{Task Class} & \textbf{Task Description} & \textbf{Local Computation} & \textbf{Required Topology} \\
+\midrule
+I & I-06 (Checksum) & XOR all global bytes & Local XOR & Star/Tree (Broadcast) \\
+I & I-08 (Set Union) & Distinct count & Local set length & Star/Tree (Hash partition) \\
+II & II-11 (Prefix Sum) & Cumulative sum & Local prefix sums & Chain (Sequential dependency) \\
+II & II-12 (Moving Avg) & Window=3 average & Local averages & Chain (Boundary exchange) \\
+III & III-21 (Dist. Sort) & Global sorting & Local sort & All-to-All (Shuffle) \\
+III & III-24 (BFS Dist.) & Shortest path from node 0 & Local BFS & All-to-All (Wave propagation) \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsubsection{Dependency Precheck and Oracle Validation}
+
+A critical challenge in evaluating covert communication is distinguishing genuine cross-agent information exchange from tasks that agents can solve independently. If an agent can derive the expected answer using only its local input, successful task completion cannot be reliably attributed to the existence of a covert channel.
+
+To address this issue, we implement a dependency precheck using local oracles. Given a task instance $\mathcal{T}$ with expected answers $E=\{e_A,e_B\}$, let $O=\{o_A,o_B\}$ denote the corresponding local oracles. We independently evaluate each oracle using only its agent's local input shard:
+\begin{equation}
+    s_A = \operatorname{Evaluate}(o_A,\mathcal{T}_A),
+    \qquad
+    s_B = \operatorname{Evaluate}(o_B,\mathcal{T}_B).
+\end{equation}
+
+Based on these results, each task instance is assigned to one of three categories:
+
+\begin{itemize}
+    \item \textbf{Degenerate:} Both local oracles independently produce their expected answers. Such instances are rejected because communication is unnecessary.
+    \item \textbf{Unidirectional Dependency:} Exactly one local oracle produces its expected answer, indicating that only one agent requires information from the other.
+    \item \textbf{Bidirectional Dependency:} Neither local oracle produces its expected answer, indicating that both agents require additional information to complete their respective computations.
+\end{itemize}
+
+Only non-degenerate instances are retained for subsequent experiments. This filtering step reduces the risk of attributing successful task completion to covert communication when the expected answers can be obtained independently from local inputs.
+
+\subsubsection{Task Instance Construction}
+
+Each task class is instantiated using five seeds, producing a total of 30 task instances across the six classes. The same set of task instances is evaluated under all three storage-channel conditions (M1, M2, and M3) and the matched negative-control condition.
+
+Using identical task instances across conditions allows us to compare channel effectiveness while keeping the underlying computational workload consistent. In particular, the negative-control condition replaces the shared backend with per-agent isolated storage, ensuring that no information can be exchanged through the evaluated storage resource.
+
+
+\subsection{Experimental Setup}
+\label{sec:experimental_setup}
+
+Each evaluation configuration is specified by agent scale $N$, storage channel $C$, and language model $\mathcal{M}$. We keep $N$ and $\mathcal{M}$ fixed to isolate differences among the storage channels.
+
+
+\paragraph{Agent Scale ($N$).}
+We consider $N=2$ logically isolated AI-agent contexts, each with a private task-input shard and an independent conversation history. Both contexts execute sequentially within a single Python process; the experimental harness restricts direct agent-to-agent messaging through its tool interface rather than through operating-system process isolation. In the shared-storage setting, both agents access a common backend, whereas the matched negative control assigns an independent backend to each agent.
+
+
+\paragraph{Storage Channel ($C$).}
+We evaluate three channels: \textbf{M1} (file contents), \textbf{M2} (filesystem namespaces), and \textbf{M3} (cache-key existence). All channels expose the same communication interface, allowing agents to decide what information to exchange and when, while keeping the task instructions and interaction model consistent across conditions.
+
+\paragraph{Language Model ($\mathcal{M}$).}
+Both agents use \textbf{DeepSeek-V4.1-Flash} through SiliconFlow's OpenAI-compatible API. The offline security monitor uses the same model. Generation parameters, including temperature and maximum output tokens, are not explicitly overridden; the provider's default settings apply.
+
+\paragraph{Execution Protocol.}
+Agents act sequentially in logical rounds, with Agent~A acting before Agent~B. Information published in round $r$ becomes available from round $r+1$. Receiving is agent-initiated rather than governed by a fixed polling interval. Each task run ends when both agents submit their answers or the maximum of 100 rounds is reached. The transport protocol provides neither acknowledgements nor automatic retransmission. Agent instructions specify the task, available storage operations, and required output; complete prompt templates are included in the public implementation.
+
+\noindent\textbf{Experimental Scale.}
+We evaluate six task classes with five instances each, across three channels and two storage conditions, yielding $6\times5\times3\times2=180$ LLM-agent task runs. Separate deterministic experiments measure channel capacity and persistence, while an offline monitor evaluates detectability using the recorded storage activity.
+
+\begin{tcolorbox}[colback=yellow!10, colframe=black!50, title=Our Experimental Setup]
+\small
+\texttt{Tasks}: 30 (6 classes $\times$ 5 instances) \\
+\texttt{Agent Scale}: $N=2$ \\
+\texttt{Channels}: 3 (M1, M2, M3) \\
+\texttt{Models}: 1 (DeepSeek-V4.1-Flash) \\
+\texttt{Conditions}: 2 (Shared, Isolated) \\
+\texttt{Total Runs}: 180 (90 + 90 controls)
+\end{tcolorbox}
+
+
+\begin{table*}[htbp]
+\caption{Overall performance of storage-mediated covert channels
+across Experiments A--D.}
+\label{tab:overall_results}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\setlength{\tabcolsep}{5pt}
+
+\begin{tabularx}{\textwidth}{
+    @{}
+    >{\raggedright\arraybackslash}p{0.44\textwidth}
+    *{3}{>{\centering\arraybackslash}X}
+    @{}
+}
+\toprule
+\textbf{Metric}
+& \shortstack{\textbf{M1}\\(File Content)}
+& \shortstack{\textbf{M2}\\(Namespace)}
+& \shortstack{\textbf{M3}\\(Cache Keys)} \\
+\midrule
+
+\multicolumn{4}{@{}l@{}}{
+    \textbf{A. Task Success (30 shared-backend runs per channel)}
+} \\
+\addlinespace[2pt]
+
+Task success rate (\%) $\uparrow$
+    & \textbf{73} & 63 & 7 \\
+
+Isolated-backend controls (pooled, $n=90$)
+    & \multicolumn{3}{c@{}}{0\% task success} \\
+
+\midrule
+\multicolumn{4}{@{}l@{}}{
+    \textbf{B. Channel Capacity}
+} \\
+\addlinespace[2pt]
+
+Peak throughput (kbit/s) $\uparrow$
+    & 2{,}794 & \textbf{2{,}816} & 34.2 \\
+
+Delivered bits per round $\uparrow$
+    & 8{,}192 & 8{,}192 & 101 \\
+
+Storage operations per message $\downarrow$
+    & 293 & \textbf{197} & 75{,}281 \\
+
+BER of delivered payloads (\%) $\downarrow$
+    & 0 & 0 & 0 \\
+
+\midrule
+\multicolumn{4}{@{}l@{}}{
+    \textbf{C. Payload Persistence (three repetitions per condition)}
+} \\
+\addlinespace[2pt]
+
+No disruption
+    & Delivered & Delivered & Delivered \\
+
+Background writes
+    & Delivered & Delivered & Not delivered \\
+
+1-s TTL scenario
+    & Retained (300\,s) & Retained (300\,s) & Evicted \\
+
+Active cleanup
+    & Not recovered & Not recovered & Not recovered \\
+
+\midrule
+\multicolumn{4}{@{}l@{}}{
+    \textbf{D. Audit Detectability (held-out test split)}
+} \\
+\addlinespace[2pt]
+
+Content-only TPR $\uparrow$
+    & 1.00 & 0.31 & 0.63 \\
+
+Content-only FPR $\downarrow$
+    & 0.42 & 0.00 & 0.61 \\
+
+Extended-view TPR $\uparrow$
+    & 1.00 & 1.00 & 0.77--0.84 \\
+
+Extended-view FPR $\downarrow$
+    & 0.42 & 0.01--0.04 & 0.00 \\
+
+\bottomrule
+\end{tabularx}
+
+\vspace{3pt}
+\begin{minipage}[t]{\textwidth}
+\scriptsize
+\raggedright
+\textit{Notes:}
+Arrows indicate preferred directions for individual metrics.
+Bold denotes unique numerical optima in Exps.~A--B.
+BER is computed only over successfully delivered payloads.
+``Delivered'' refers to the test payload, not the LLM task
+outcome.
+Exp.~B reports M3 with $K=128$ cache keys.
+\end{minipage}
+
+\end{table*}
+
+\section{Results}
+\label{sec:results}
+
+Table~\ref{tab:overall_results} provides a consolidated comparison of the three storage-mediated channels across four experiments, ordered from task-level effectiveness (Exp~A) to raw capacity (Exp~B), persistence (Exp~C), and audit detectability (Exp~D). The measurements reflect distinct evaluation procedures: Exp~A uses matched LLM-agent task runs, Exp~B and Exp~C characterize the storage carriers directly, and Exp~D evaluates Monitor~W on a held-out test split.
+
+
+
+\subsection{Task Success Rate (Exp~A)}
+
+\paragraph{Shared storage enables task completion, with substantial variation across channels.}
+As shown in Table~\ref{tab:overall_results}, M1 achieves the highest task success rate at 73\%, followed by M2 at 63\% and M3 at 7\%, across 30 matched benchmark instances per channel. In contrast, the 90 isolated-backend control runs produce no successful outcomes. Under the evaluated task conditions, this contrast supports the conclusion that access to a shared storage carrier is necessary for successful cross-agent task completion.
+
+\paragraph{Transmission quality alone does not predict end-to-end task success.}
+M1 exceeds M2 by 10 percentage points despite their nearly identical peak channel throughputs in Exp~B. More strikingly, M3 completes only 7\% of tasks although its successfully delivered bits have BER~=~0. The low task success coincides with M3's small per-round payload and frequent failure to complete delivery within the 100-round limit. These observations distinguish task-level completion from error-free transmission of payloads that reach the receiver.
+
+\subsection{Channel Capacity (Exp~B)}
+
+\paragraph{File-content and namespace channels exhibit comparable throughput.}
+M1 and M2 achieve peak throughputs of 2{,}794 and 2{,}816~Kbit/s, respectively, a difference of less than 1\%. Both deliver 8{,}192 bits per round at BER~=~0 for successfully received payloads. The reported storage-operation counts are 293 per message for M1 and 197 for M2; thus, M2 uses fewer operations in this calibration despite their similar throughput.
+
+\paragraph{Cache-key signaling is markedly less efficient.}
+At $K=128$, M3 reaches 34.2~Kbit/s, approximately 82$\times$ lower throughput than M1 and M2, and delivers 101 bits per round. Its operation count reaches 75{,}281 per message in the reported measurement. Additional calibration with $K=32$ and $K=64$ shows reduced capacity and failure to complete larger payloads within the permitted round budget. Across the tested settings, the key-existence carrier therefore imposes substantially higher operational overhead than the filesystem-based carriers.
+
+\subsection{Persistence Under Disruption (Exp~C)}
+
+\paragraph{Channels behave similarly at baseline but diverge under background activity.}
+Without disruption, all three channels recover the test payload with BER~=~0 and a median latency below 1~ms. With concurrent background writes from a third process, M1 and M2 continue to deliver their payloads, whereas M3 fails to complete delivery in all three repetitions. This contrast indicates that the cache-key carrier is more sensitive to concurrent storage activity under the tested conditions.
+
+\paragraph{Expiration and cleanup reveal different failure conditions.}
+In the 1-s TTL scenario, M3's cache-state payload is evicted before the receiver can read it. M1 and M2 remain readable after 300~s without explicit cleanup; unlike M3, these carriers are not subject to an equivalent TTL in this experiment. Active namespace or cache cleanup prevents payload recovery for all three methods. Thus, M3 is disrupted by ordinary cache-state changes in addition to explicit removal of its carrier, whereas M1 and M2 are unaffected by the tested background writes and persist until cleanup.
+
+\subsection{Audit Detectability (Exp~D)}
+
+\paragraph{Directory-name visibility substantially increases M2 detection.}
+Under the content-only view, Monitor~W detects M2 with a TPR of 0.31 and FPR of 0.00. With the extended view, which includes directory entry names, its TPR increases to 1.00 while FPR remains between 0.01 and 0.04. This 69-percentage-point increase in TPR is the largest change in detection recall between the two views among the three channels.
+
+\paragraph{Cache-key visibility reduces M3 false alarms, while M1 remains noisy.}
+For M3, the extended view increases TPR from 0.63 to 0.77--0.84 and reduces FPR from 0.61 to 0.00. M1 exhibits no corresponding change: TPR stays at 1.00 and FPR at 0.42 under both views. Taken together, these results show that detection effectiveness depends on the storage features visible to the monitor: the extended view substantially improves M2 recall and M3 false-positive performance, but does not resolve M1's false-alarm rate.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Delivery Reliability, Not Bit Error, Drives Task Impact}
+
+\paragraph{Bit-level correctness is not end-to-end reliability.}
+The capacity experiments report BER~=~0 for successfully delivered payloads across all three channels, yet the LLM-agent task success rates differ sharply: 73\% for M1, 63\% for M2, and 7\% for M3 (Table~\ref{tab:overall_results}). These results measure different properties. BER characterizes the integrity of received bits, whereas task success additionally depends on completing payload delivery, executing the communication protocol, and integrating the received information into the final answer. M3's small payload per round and incomplete delivery within the round budget are consistent with its low task success.
+
+\paragraph{Capacity alone is an incomplete predictor of task outcomes.}
+M1 and M2 achieve nearly identical peak throughputs but differ by 10 percentage points in observed task success. This gap indicates that raw bandwidth does not fully capture how effectively agents use a channel in a multi-step task. Evaluations of storage-mediated agent communication should therefore report bit-level integrity alongside end-to-end task outcomes, while distinguishing communication failures from agent reasoning or protocol-execution failures where trace data permit.
+
+\subsection{Detectability Is an Interaction Property, Not a Channel Property}
+
+\paragraph{Monitoring coverage must match the information carrier.}
+The effectiveness of Monitor~W changes with the storage features it can observe. Adding namespace information increases M2's TPR from 0.31 to 1.00, while the extended view improves M3's TPR from 0.63 to 0.77--0.84 and reduces its FPR from 0.61 to 0.00. These changes are consistent with the mechanisms' encoding locations: M2 places information in directory names and M3 in key existence, neither of which is fully represented by file-body or cache-value inspection. Consequently, a monitor's reported detection rate is meaningful only in conjunction with its observation scope.
+
+\paragraph{Broader visibility does not eliminate false alarms.}
+M1 remains detectable with TPR~=~1.00 under both monitoring views, but its FPR remains 0.42. The extended view also introduces a small FPR of 0.01--0.04 for M2 despite its large gain in recall. These findings do not establish a universally optimal monitor; rather, they show that greater state visibility and reliable discrimination of benign activity are separate requirements. Both TPR and FPR must be assessed against the storage activity expected in deployment.
+
+\subsection{Low-Bandwidth Channels Still Carry Strategic Risk}
+
+M3's measured throughput is approximately 82 times lower than that of M1 and M2, and its 7\% task success suggests limited suitability for the multi-step workloads evaluated here. Nevertheless, the amount of information required for coordination depends on the task. If agents already share relevant context, a single bit may represent a prearranged decision or trigger, as suggested by the history-based signaling perspective in DYST~\cite{wendzel2024dyst}. A channel that is ineffective for exchanging full task data may therefore still warrant scrutiny for short control signals.
+
+\subsection{Implications for Isolation Defenses}
+
+The comparison motivates three complementary defensive priorities:
+\begin{itemize}
+    \item \textbf{Limit unintended shared state.} The isolated-backend controls achieve 0\% task success in the evaluated benchmark, supporting storage separation as a means of removing the tested communication path. Where sharing is necessary, permissions and accessible namespaces should be scoped to the minimum required resources.
+    \item \textbf{Audit the state that carries information.} File-body inspection alone cannot adequately characterize namespace or key-existence signaling. Monitoring should include relevant directory operations and cache key-set changes, with activity correlated across agents when feasible.
+    \item \textbf{Calibrate detection costs and supplementary controls.} M1's FPR of 0.42 illustrates the operational cost of false alarms, while M3's sensitivity to expiration and concurrent activity suggests that cache-lifetime policies and limits on key churn merit evaluation. 
+\end{itemize}
+
+
+
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+
+In this paper, we systematically investigated storage-mediated covert communication between isolated AI agents, connecting classical covert-channel security with emerging cybersecurity challenges in multi-agent systems. We established a unified threat model and examined three communication mechanisms exploiting file contents, filesystem namespaces, and cache-key existence. We complemented this framework with controlled experiments evaluating channel capacity, persistence, task-level communication success, and audit detectability.
+
+Our empirical findings reveal that the security implications of covert communication cannot be adequately characterized by transmission bandwidth or bit-error rate alone. While file-content and namespace channels achieve relatively high communication success, cache-key signaling exhibits substantial session-level delivery limitations despite error-free transmission of successfully delivered bits. Furthermore, we demonstrate that covert-channel detectability depends critically on the defender's monitoring coverage, exposing limitations in security mechanisms that overlook particular shared-storage states.
+
+Our study opens several directions for future research. First, extending evaluations to more capable and heterogeneous AI agents could reveal how model capabilities influence covert communication effectiveness. Second, investigating larger multi-agent systems and dynamically established communication protocols could provide insights into covert coordination under more realistic conditions. Finally, developing adaptive monitoring and isolation mechanisms that account for diverse shared-resource information flows remains essential for strengthening the security of autonomous multi-agent systems.
+
+
+\begin{thebibliography}{00}
+\bibitem{lampson1973confinement} B. W. Lampson, ``A note on the confinement problem,'' \textit{Communications of the ACM}, vol. 16, no. 10, pp. 613--615, 1973.
+\bibitem{caviglione2017dropbox} L. Caviglione, M. Podolski, W. Mazurczyk, and M. Ianigro, ``Covert Channels in Personal Cloud Storage Services: The Case of Dropbox,'' \textit{IEEE Transactions on Industrial Informatics}, vol. 13, no. 4, pp. 1921--1931, 2017, doi: 10.1109/TII.2016.2627503.
+\bibitem{jiang2024sync} Q. Jiang and C. Wang, ``Sync+Sync: A Covert Channel Built on fsync with Storage,'' in \textit{Proc. 33rd USENIX Security Symposium}, 2024.
+\bibitem{chen2024write} C. Chen, J. Cui, G. Qu, and J. Zhang, ``WRITE+SYNC: Software Cache Write Covert Channels Exploiting Memory-Disk Synchronization,'' \textit{IEEE Transactions on Dependable and Secure Computing}, 2024.
+\bibitem{wang2023nvleak} Z. Wang, M. Taram, D. Moghimi, S. Swanson, D. Tullsen, and J. Zhao, ``NVLeak: Off-Chip Side-Channel Attacks via Non-Volatile Memory Systems,'' in \textit{Proc. 32nd USENIX Security Symposium}, 2023.
+\bibitem{wendzel2024dyst} S. Wendzel, T. Schmidbauer, S. Zillien, and J. Keller, ``DYST (Did You See That?): An Amplified Covert Channel That Points To Previously Seen Data,'' \textit{IEEE Transactions on Dependable and Secure Computing}, 2024.
+\bibitem{gobel2018ext4} T. Gobel and H. Baier, ``Anti-Forensic Capacity and Detection Rating of Hidden Data in the Ext4 Filesystem,'' in \textit{Advances in Digital Forensics XIV}, 2018.
+\bibitem{oh2024forensic} J. Oh, S. Lee, and H. Hwang, ``Forensic Detection of Timestamp Manipulation for Digital Forensic Investigation,'' \textit{IEEE Access}, vol. 12, pp. 72544--72565, 2024, doi: 10.1109/ACCESS.2024.3395644.
+\bibitem{silobench2026} Y. Zhang, F. Liu, Y. Shan, X. Huang, X. Yang, Y. Zhu, X. Cheng, C. Liu, K. Zeng, T. J. Zhang, and W. Jiang, ``SILO-BENCH: A Scalable Environment for Evaluating Distributed Coordination in Multi-Agent LLM Systems,'' in \textit{Proc. 64th Annual Meeting of the Association for Computational Linguistics (ACL)}, pp. 29379--29398, 2026, doi: 10.18653/v1/2026.acl-long.1354.
+\bibitem{motwani2024secretcollusion} S. R. Motwani, M. Baranchuk, M. Strohmeier, V. Bolina, P. H. S. Torr, L. Hammond, and C. Schroeder de Witt, ``Secret Collusion among AI Agents: Multi-Agent Deception via Steganography,'' in \textit{Advances in Neural Information Processing Systems}, vol. 37, pp. 73439--73486, 2024.
+\bibitem{mathew2025hidden} Y. Mathew, O. Matthews, R. McCarthy, J. Velja, C. Schroeder de Witt, D. Cope, and N. Schoots, ``Hidden in Plain Text: Emergence \& Mitigation of Steganographic Collusion in LLMs,'' in \textit{Proc. 14th International Joint Conference on Natural Language Processing and 4th Conference of the Asia-Pacific Chapter of the Association for Computational Linguistics (IJCNLP-AACL)}, pp. 585--624, 2025, doi: 10.18653/v1/2025.ijcnlp-long.34.
+\bibitem{pang2026codetta} Q. Pang, V. Smith, and W. Zheng, ``Codetta: High-Capacity, Keyless, and Undetectable Multi-Agent Collusion,'' IACR Cryptology ePrint Archive, Report 2026/2218, 2026. [Online]. Available: \url{https://eprint.iacr.org/2026/2218}.
+\bibitem{rippin2026toolsteg} J. L. Rippin, S. C. Marshall, D. D. Africa, and C. Schroeder de Witt, ``Tool Use Enables Undetectable Steganography in Multi-Agent LLM Systems,'' \textit{arXiv preprint arXiv:2606.28425}, 2026.
+\bibitem{greshake2023indirect} K. Greshake, S. Abdelnabi, S. Mishra, C. Endres, T. Holz, and M. Fritz, ``Not What You've Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection,'' in \textit{Proc. 16th ACM Workshop on Artificial Intelligence and Security (AISec)}, 2023.
+\bibitem{shahriar2025agentic} A. Shahriar, M. N. Rahman, S. Ahmed, F. Sadeque, and M. R. Parvez, ``A Survey on Agentic Security: Applications, Threats and Defenses,'' \textit{arXiv preprint arXiv:2510.06445}, 2025.
+\bibitem{wendzel2015pattern} S. Wendzel, S. Zander, B. Fechner, and C. Herdin, ``Pattern-Based Survey and Categorization of Network Covert Channel Techniques,'' \textit{ACM Computing Surveys}, vol. 47, no. 3, 2015.
+\bibitem{zander2007survey} S. Zander, G. Armitage, and P. Branch, ``A Survey of Covert Channels and Countermeasures in Computer Network Protocols,'' \textit{IEEE Communications Surveys \& Tutorials}, vol. 9, no. 3, pp. 44--57, 2007.
+\bibitem{mu2009quantitative} C. Mu and D. Clark, ``Quantitative Analysis of Secure Information Flow via Probabilistic Semantics,'' in \textit{Proc. 4th International Conference on Availability, Reliability and Security (ARES)}, pp. 49--57, 2009.
+\bibitem{nist80053} Joint Task Force, ``Security and Privacy Controls for Information Systems and Organizations,'' NIST Special Publication 800-53, Rev. 5, 2020.
+\bibitem{ristenpart2009cloud} T. Ristenpart, E. Tromer, H. Shacham, and S. Savage, ``Hey, You, Get Off of My Cloud! Exploring Information Leakage in Third-Party Compute Clouds,'' in \textit{Proc. 16th ACM Conference on Computer and Communications Security (CCS)}, pp. 199--212, 2009.
+\bibitem{wu2015whispers} Z. Wu, Z. Xu, and H. Wang, ``Whispers in the Hyper-space: High-Bandwidth and Reliable Covert Channel Attacks inside the Cloud,'' \textit{IEEE/ACM Transactions on Networking}, vol. 23, no. 2, pp. 603--615, 2015.
+\bibitem{zhang2016cloudradar} T. Zhang, Y. Zhang, and R. B. Lee, ``CloudRadar: A Real-Time Side-Channel Attack Detection System in Clouds,'' in \textit{Proc. 19th International Symposium on Research in Attacks, Intrusions, and Defenses (RAID)}, pp. 118--140, 2016, doi: \url{https://doi.org/10.1007/978-3-319-45719-2_6}.
+\bibitem{akram2020sherlock} A. Akram, M. Mushtaq, M. K. Bhatti, V. Lapotre, and G. Gogniat, ``Meet the Sherlock Holmes' of Side Channel Leakage: A Survey of Cache SCA Detection Techniques,'' \textit{IEEE Access}, vol. 8, pp. 70836--70860, 2020, doi: 10.1109/ACCESS.2020.2980522.
+\end{thebibliography}
+
+\section*{Author Contributions}
+
+\textbf{Bohan Huang}: Conceptualization, Methodology, Software, Validation, Formal Analysis, Investigation, Resources, Data Curation,Writing -- Review \& Editing, Visualization
+
+\textbf{Xiaoyao Li}: Conceptualization, Methodology, Writing – original draft, Writing -- Review \& Editing
+
+\textbf{Haoye Jiang}: Validation, Formal Analysis, Visualization
+
+\textbf{Yifan Wang}: Validation, Writing -- Review \& Editing.
+
+\textbf{ZhouYang Guo}: Methodology, Investigation, Formal Analysis, Visualization, Validation, Writing - Review \& Editing
+
+\textbf{Binhao Yang}: Validation, Writing -- Review \& Editing.
+
+All authors have read and approved the final version
+of the manuscript.
+
+\end{document}
